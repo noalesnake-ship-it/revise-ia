@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#6d4aff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="RéviseIA">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <title>RéviseIA</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>📚 RéviseIA</h1>
+    <button id="btnSettings" class="icon" aria-label="Réglages">⚙️</button>
+  </header>
+
+  <main>
+    <!-- ACCUEIL -->
+    <section id="viewHome" class="view">
+      <div class="card">
+        <h2>Nouvelle leçon</h2>
+        <p class="hint">Photographie ta leçon (plusieurs photos possibles). L'IA la lit, puis prépare un résumé, des fiches et des QCM.</p>
+
+        <div class="row">
+          <label class="btn" for="fileCam">📷 Photo</label>
+          <label class="btn alt" for="fileGal">🖼️ Galerie</label>
+        </div>
+        <input type="file" id="fileCam" accept="image/*" capture="environment" hidden>
+        <input type="file" id="fileGal" accept="image/*" multiple hidden>
+
+        <div id="thumbs" class="thumbs"></div>
+
+        <label class="field">Matière / niveau (facultatif)
+          <input id="subject" placeholder="Ex : Maths 4e">
+        </label>
+        <label class="field">Nombre de QCM
+          <select id="nbQcm">
+            <option value="5">5</option>
+            <option value="10" selected>10</option>
+            <option value="15">15</option>
+          </select>
+        </label>
+
+        <button id="btnGenerate" class="primary" disabled>✨ Analyser la leçon</button>
+        <p id="status" class="hint" role="status"></p>
+      </div>
+
+      <div class="card">
+        <h2>Mes leçons</h2>
+        <div id="history"></div>
+      </div>
+    </section>
+
+    <!-- LEÇON -->
+    <section id="viewLesson" class="view hidden">
+      <button id="btnBack" class="link back">← Mes leçons</button>
+      <nav class="tabs">
+        <button class="tab active" data-tab="summary">Résumé</button>
+        <button class="tab" data-tab="cards">Fiches</button>
+        <button class="tab" data-tab="quiz">QCM</button>
+      </nav>
+      <div id="pane-summary" class="pane card"></div>
+      <div id="pane-cards" class="pane card hidden"></div>
+      <div id="pane-quiz" class="pane card hidden"></div>
+    </section>
+  </main>
+
+  <dialog id="dlgSettings">
+    <form method="dialog">
+      <h2>Réglages</h2>
+      <label class="field">Clé API Anthropic
+        <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-...">
+      </label>
+      <p class="hint">La clé reste uniquement sur cet appareil. Crée-la sur console.anthropic.com (compte avec crédit).</p>
+      <label class="field">Modèle
+        <input id="model" placeholder="claude-sonnet-5-5">
+      </label>
+      <menu>
+        <button value="cancel">Annuler</button>
+        <button id="saveSettings" value="ok" class="primary">Enregistrer</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
