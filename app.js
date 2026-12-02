@@ -10,7 +10,7 @@ const API_URL = 'https://api.anthropic.com/v1/messages';
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
 const MAX_LESSONS = 30;
 const MAX_PHOTOS = 6;
-const VERSION = '2';
+const VERSION = '3';
 
 const $ = (s) => document.querySelector(s);
 const str = (x) => (typeof x === 'string' ? x : '');
@@ -119,7 +119,9 @@ async function httpJSON(url, options) {
     try { msg = (await res.json()).error.message; } catch { /* ignore */ }
     if (res.status === 401 || (res.status === 400 && /api key/i.test(msg))) msg = 'Clé API refusée. Vérifie-la dans ⚙️ Réglages.';
     if (res.status === 429) msg = 'Quota atteint ou trop de requêtes. Attends un peu puis réessaie.';
-    throw new Error(`Erreur ${res.status}${msg ? ' : ' + msg : ''}`);
+    const err = new Error(`Erreur ${res.status}${msg ? ' : ' + msg : ''}`);
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }
@@ -146,18 +148,10 @@ async function askClaude(parts) {
   return parseJSON(arr(data.content).filter((b) => b.type === 'text').map((b) => b.text).join(''));
 }
 
-async function askGemini(parts) {
-  const key = needKey('gemini');
-  const model = str(store.get('geminiModel', '')).trim() || DEFAULT_GEMINI_MODEL;
-  const data = await httpJSON(`${GEMINI_URL}${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM }] },
-      contents: [{ role: 'user', parts: parts.map((p) => p.image ? { inline_data: { mime_type: 'image/jpeg', data: p.image } } : { text: p.text }) }],
-      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 16000 },
-    }),
-  });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const GEMINI_FALLBACKS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+
+function geminiText(data) {
   if (data.promptFeedback?.blockReason) throw new Error('Contenu bloqué par Gemini (' + data.promptFeedback.blockReason + ').');
   const cand = arr(data.candidates)[0];
   if (cand?.finishReason === 'MAX_TOKENS') {
@@ -165,7 +159,36 @@ async function askGemini(parts) {
   }
   const text = arr(cand?.content?.parts).map((p) => str(p.text)).join('');
   if (!text) throw new Error("Gemini n'a rien renvoyé. Réessaie.");
-  return parseJSON(text);
+  return text;
+}
+
+/* Gemini renvoie parfois 503 (surcharge) ou 429 : on réessaie, puis on bascule sur un autre modèle. */
+async function askGemini(parts) {
+  const key = needKey('gemini');
+  const chosen = str(store.get('geminiModel', '')).trim() || DEFAULT_GEMINI_MODEL;
+  const models = [...new Set([chosen, ...GEMINI_FALLBACKS])];
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: SYSTEM }] },
+    contents: [{ role: 'user', parts: parts.map((p) => p.image ? { inline_data: { mime_type: 'image/jpeg', data: p.image } } : { text: p.text }) }],
+    generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 16000 },
+  });
+  let lastErr;
+  for (const model of models) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const data = await httpJSON(`${GEMINI_URL}${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body,
+        });
+        return parseJSON(geminiText(data));
+      } catch (e) {
+        lastErr = e;
+        if (![429, 500, 503].includes(e.status)) throw e;
+        setStatus(`Gemini est surchargé… nouvel essai (${model})`);
+        await sleep(2000 * (attempt + 1));
+      }
+    }
+  }
+  throw new Error(lastErr.message + ' — réessaie dans quelques minutes.');
 }
 
 function parseJSON(text) {
@@ -420,6 +443,7 @@ async function generateMore(n) {
   const fresh = normQcm(raw.qcm);
   if (!fresh.length) throw new Error("L'IA n'a pas renvoyé de question exploitable. Réessaie.");
   d.qcm.push(...fresh);
+  setStatus('');
   saveLesson(current);
   renderHistory();
   return fresh;
