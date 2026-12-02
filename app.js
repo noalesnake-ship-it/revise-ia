@@ -10,6 +10,7 @@ const API_URL = 'https://api.anthropic.com/v1/messages';
 const DEFAULT_MODEL = 'claude-sonnet-5-5';
 const MAX_LESSONS = 30;
 const MAX_PHOTOS = 6;
+const VERSION = '2';
 
 const $ = (s) => document.querySelector(s);
 const str = (x) => (typeof x === 'string' ? x : '');
@@ -467,6 +468,7 @@ function syncSettingsLabels() {
 }
 
 function openSettings() {
+  $('#dlgSettings h2').textContent = 'Réglages · v' + VERSION;
   $('#provider').value = getProvider();
   syncSettingsLabels();
   const dlg = $('#dlgSettings');
