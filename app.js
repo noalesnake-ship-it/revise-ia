@@ -2,7 +2,7 @@
 
 /* =========================================================
    RéviseIA — photo de leçon -> résumé, fiches, QCM (Claude)
-   Aucune dépendance. Clé API saisie par l'utilisateur et
+   Aucune dépendance. Fournisseur au choix (Claude ou Gemini). Clé API saisie par l'utilisateur et
    gardée dans le localStorage de son appareil.
    ========================================================= */
 
@@ -92,43 +92,78 @@ Consignes :
 - Réponds en français, JSON uniquement.`;
 }
 
-/* ---------- Appel API ---------- */
-async function claude(content) {
-  const key = str(store.get('apiKey', '')).trim();
-  if (!key) { openSettings(); throw new Error('Ajoute ta clé API dans ⚙️ Réglages.'); }
-  const model = str(store.get('model', '')).trim() || DEFAULT_MODEL;
+/* ---------- Appel API (Claude ou Gemini) ---------- */
+const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 
+const getProvider = () => (store.get('provider', 'gemini') === 'claude' ? 'claude' : 'gemini');
+
+/* parts = [{ image: <base64 jpeg> }, { text: '...' }] — format neutre, converti selon le fournisseur */
+async function askAI(parts) {
+  return getProvider() === 'gemini' ? askGemini(parts) : askClaude(parts);
+}
+
+function needKey(provider) {
+  const key = str(store.get(provider === 'gemini' ? 'geminiKey' : 'apiKey', '')).trim();
+  if (!key) { openSettings(); throw new Error('Ajoute ta clé API dans ⚙️ Réglages.'); }
+  return key;
+}
+
+async function httpJSON(url, options) {
   let res;
-  try {
-    res = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': key,
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
-      body: JSON.stringify({
-        model,
-        max_tokens: 8000,
-        system: SYSTEM,
-        messages: [{ role: 'user', content }],
-      }),
-    });
-  } catch {
-    throw new Error("Impossible de joindre l'API (réseau ?).");
-  }
+  try { res = await fetch(url, options); }
+  catch { throw new Error("Impossible de joindre l'API (réseau ?)."); }
   if (!res.ok) {
     let msg = '';
     try { msg = (await res.json()).error.message; } catch { /* ignore */ }
-    if (res.status === 401) msg = 'Clé API refusée. Vérifie-la dans ⚙️ Réglages.';
+    if (res.status === 401 || (res.status === 400 && /api key/i.test(msg))) msg = 'Clé API refusée. Vérifie-la dans ⚙️ Réglages.';
+    if (res.status === 429) msg = 'Quota atteint ou trop de requêtes. Attends un peu puis réessaie.';
     throw new Error(`Erreur ${res.status}${msg ? ' : ' + msg : ''}`);
   }
-  const data = await res.json();
+  return res.json();
+}
+
+async function askClaude(parts) {
+  const key = needKey('claude');
+  const model = str(store.get('model', '')).trim() || DEFAULT_MODEL;
+  const content = parts.map((p) => p.image
+    ? { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.image } }
+    : { type: 'text', text: p.text });
+  const data = await httpJSON(API_URL, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    },
+    body: JSON.stringify({ model, max_tokens: 8000, system: SYSTEM, messages: [{ role: 'user', content }] }),
+  });
   if (data.stop_reason === 'max_tokens') {
     throw new Error('Réponse trop longue et coupée : réessaie avec moins de QCM ou moins de photos.');
   }
-  const text = arr(data.content).filter((b) => b.type === 'text').map((b) => b.text).join('');
+  return parseJSON(arr(data.content).filter((b) => b.type === 'text').map((b) => b.text).join(''));
+}
+
+async function askGemini(parts) {
+  const key = needKey('gemini');
+  const model = str(store.get('geminiModel', '')).trim() || DEFAULT_GEMINI_MODEL;
+  const data = await httpJSON(`${GEMINI_URL}${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: SYSTEM }] },
+      contents: [{ role: 'user', parts: parts.map((p) => p.image ? { inline_data: { mime_type: 'image/jpeg', data: p.image } } : { text: p.text }) }],
+      generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 16000 },
+    }),
+  });
+  if (data.promptFeedback?.blockReason) throw new Error('Contenu bloqué par Gemini (' + data.promptFeedback.blockReason + ').');
+  const cand = arr(data.candidates)[0];
+  if (cand?.finishReason === 'MAX_TOKENS') {
+    throw new Error('Réponse trop longue et coupée : réessaie avec moins de QCM ou moins de photos.');
+  }
+  const text = arr(cand?.content?.parts).map((p) => str(p.text)).join('');
+  if (!text) throw new Error("Gemini n'a rien renvoyé. Réessaie.");
   return parseJSON(text);
 }
 
@@ -376,8 +411,7 @@ async function generateMore(n) {
     [d.resume, ...d.points_cles, ...d.definitions.map((x) => `${x.terme} : ${x.definition}`)].join('\n');
   if (!base.trim()) throw new Error("Pas de texte de leçon enregistré pour générer d'autres questions.");
   const done = d.qcm.map((q) => '- ' + q.question).join('\n');
-  const raw = await claude([{
-    type: 'text',
+  const raw = await askAI([{
     text: `Texte de la leçon :\n"""\n${base}\n"""\n\nQuestions déjà posées (à ne pas répéter ni reformuler) :\n${done || '(aucune)'}\n\n` +
       `Crée ${n} nouvelles questions de QCM, différentes des précédentes, uniquement à partir du texte ci-dessus. ${QCM_RULES}\n` +
       `Réponds uniquement par : {"qcm":[{"question":"","choix":["","","",""],"bonne":0,"explication":""}]}`,
@@ -398,13 +432,10 @@ async function generate() {
   try {
     const subject = $('#subject').value.trim();
     const n = Number($('#nbQcm').value) || 10;
-    const content = photos.map((p) => ({
-      type: 'image',
-      source: { type: 'base64', media_type: 'image/jpeg', data: p.split(',')[1] },
-    }));
-    content.push({ type: 'text', text: buildPrompt(subject, n, photos.length) });
+    const parts = photos.map((p) => ({ image: p.split(',')[1] }));
+    parts.push({ text: buildPrompt(subject, n, photos.length) });
 
-    const data = normalize(await claude(content));
+    const data = normalize(await askAI(parts));
     if (!data.resume && !data.qcm.length && !data.fiches.length) {
       throw new Error(data.probleme || "L'IA n'a rien pu lire. Refais une photo plus nette, bien éclairée, à plat.");
     }
@@ -423,9 +454,21 @@ async function generate() {
 }
 
 /* ---------- Réglages ---------- */
+function syncSettingsLabels() {
+  const g = $('#provider').value === 'gemini';
+  $('#keyLabel').firstChild.textContent = g ? 'Clé API Gemini' : 'Clé API Anthropic';
+  $('#apiKey').placeholder = g ? 'AIza...' : 'sk-ant-...';
+  $('#model').placeholder = g ? DEFAULT_GEMINI_MODEL : DEFAULT_MODEL;
+  $('#keyHelp').textContent = g
+    ? 'Crée la clé sur aistudio.google.com/apikey. Elle reste uniquement sur cet appareil.'
+    : 'Crée la clé sur console.anthropic.com (compte avec crédit). Elle reste uniquement sur cet appareil.';
+  $('#apiKey').value = str(store.get(g ? 'geminiKey' : 'apiKey', ''));
+  $('#model').value = str(store.get(g ? 'geminiModel' : 'model', ''));
+}
+
 function openSettings() {
-  $('#apiKey').value = str(store.get('apiKey', ''));
-  $('#model').value = str(store.get('model', ''));
+  $('#provider').value = getProvider();
+  syncSettingsLabels();
   const dlg = $('#dlgSettings');
   if (!dlg.open) dlg.showModal();
 }
@@ -440,11 +483,14 @@ $('#btnGenerate').addEventListener('click', generate);
 $('#btnBack').addEventListener('click', () => { renderHistory(); showView('viewHome'); });
 document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
 $('#btnSettings').addEventListener('click', openSettings);
+$('#provider').addEventListener('change', syncSettingsLabels);
 $('#saveSettings').addEventListener('click', () => {
-  store.set('apiKey', $('#apiKey').value.trim());
-  store.set('model', $('#model').value.trim());
+  const g = $('#provider').value === 'gemini';
+  store.set('provider', g ? 'gemini' : 'claude');
+  store.set(g ? 'geminiKey' : 'apiKey', $('#apiKey').value.trim());
+  store.set(g ? 'geminiModel' : 'model', $('#model').value.trim());
 });
 
 renderHistory();
 renderThumbs();
-if (!str(store.get('apiKey', '')).trim()) openSettings();
+if (!str(store.get(getProvider() === 'gemini' ? 'geminiKey' : 'apiKey', '')).trim()) openSettings();

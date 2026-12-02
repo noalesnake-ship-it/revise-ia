@@ -20,13 +20,14 @@ Application 100 % statique (HTML/CSS/JS), sans serveur, hébergeable sur GitHub 
 
 ## Clé API
 
-L'IA est Claude (Anthropic). Il faut une clé API :
+L'IA est au choix : **Google Gemini** ou **Claude (Anthropic)**.
 
-1. Compte sur console.anthropic.com, ajout de crédit, puis **API keys → Create key**.
-2. Dans l'app : ⚙️ → colle la clé → Enregistrer.
+- Gemini : crée une clé sur aistudio.google.com/apikey (modèle par défaut `gemini-3.8-flash`).
+- Claude : compte sur console.anthropic.com, ajout de crédit, puis *API keys → Create key* (modèle par défaut `claude-sonnet-5-5`).
 
+Dans l'app : ⚙️ → choisis le fournisseur → colle la clé → Enregistrer.
 La clé est stockée uniquement dans le navigateur de l'appareil (localStorage). Elle n'est **jamais** dans les fichiers GitHub : ne l'y écris pas.
-Chaque analyse consomme un peu de crédit (de l'ordre de quelques centimes, à vérifier dans ta console).
+Vérifie les quotas et tarifs de ton fournisseur dans sa console.
 
 ## Limites à connaître
 

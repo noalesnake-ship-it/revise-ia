@@ -72,12 +72,18 @@
   <dialog id="dlgSettings">
     <form method="dialog">
       <h2>Réglages</h2>
-      <label class="field">Clé API Anthropic
-        <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-...">
+      <label class="field">Fournisseur d'IA
+        <select id="provider">
+          <option value="gemini">Google Gemini</option>
+          <option value="claude">Claude (Anthropic)</option>
+        </select>
       </label>
-      <p class="hint">La clé reste uniquement sur cet appareil. Crée-la sur console.anthropic.com (compte avec crédit).</p>
-      <label class="field">Modèle
-        <input id="model" placeholder="claude-sonnet-5-5">
+      <label class="field" id="keyLabel">Clé API
+        <input id="apiKey" type="password" autocomplete="off" placeholder="AIza...">
+      </label>
+      <p id="keyHelp" class="hint"></p>
+      <label class="field">Modèle (facultatif)
+        <input id="model" placeholder="gemini-3.8-flash">
       </label>
       <menu>
         <button value="cancel">Annuler</button>
